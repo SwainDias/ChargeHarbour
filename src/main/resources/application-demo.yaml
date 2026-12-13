@@ -1,0 +1,6 @@
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/demo
+chargeharbour:
+  admin-email: ${ADMIN_EMAIL:admin@example.test}
+  admin-password: ${ADMIN_PASSWORD:DemoAdmin-2026!}

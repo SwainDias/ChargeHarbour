@@ -1,13 +1,26 @@
 package com.swain.ChargeHarbour;
 
+import java.time.Clock;
+
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+import com.swain.ChargeHarbour.config.PlatformProperties;
 
 @SpringBootApplication
+@EnableScheduling
+@EnableConfigurationProperties(PlatformProperties.class)
 public class ChargeHarbourApplication {
 
-	public static void main(String[] args) {
-		SpringApplication.run(ChargeHarbourApplication.class, args);
-	}
+    public static void main(String[] args) {
+        SpringApplication.run(ChargeHarbourApplication.class, args);
+    }
 
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
 }

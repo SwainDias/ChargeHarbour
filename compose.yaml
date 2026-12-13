@@ -1,0 +1,31 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: chargeharbour
+      POSTGRES_USER: chargeharbour
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Run scripts/start.sh or set DB_PASSWORD}"
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chargeharbour -d chargeharbour"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  api:
+    build: .
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/chargeharbour
+      DB_USERNAME: chargeharbour
+      DB_PASSWORD: "${DB_PASSWORD:?Run scripts/start.sh or set DB_PASSWORD}"
+      JWT_SECRET: "${JWT_SECRET:?Run scripts/start.sh or set JWT_SECRET}"
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:-demo}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  database:

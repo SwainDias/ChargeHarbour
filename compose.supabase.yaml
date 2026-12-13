@@ -1,0 +1,16 @@
+services:
+  api:
+    build: .
+    environment:
+      DB_URL: "${DB_URL:?Set the Supabase JDBC URL}"
+      DB_USERNAME: "${DB_USERNAME:?Set the Supabase database username}"
+      DB_PASSWORD: "${DB_PASSWORD:?Set the Supabase database password}"
+      DB_POOL_SIZE: "${DB_POOL_SIZE:-10}"
+      JWT_SECRET: "${JWT_SECRET:?Set a Base64 JWT secret}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    restart: unless-stopped

@@ -1,3 +1,46 @@
 spring:
   application:
     name: ChargeHarbour
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargeharbour}
+    username: ${DB_USERNAME:chargeharbour}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      connection-init-sql: SET lock_timeout TO '5s'
+  flyway:
+    default-schema: chargeharbour
+    locations: classpath:db/migration
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.default_schema: chargeharbour
+  mvc:
+    problemdetails:
+      enabled: true
+  threads:
+    virtual:
+      enabled: true
+
+server:
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+chargeharbour:
+  jwt-secret: ${JWT_SECRET:}
+  token-lifetime: ${JWT_LIFETIME:30m}
+  allowed-origins: ${ALLOWED_ORIGINS:}
+  admin-email: ${ADMIN_EMAIL:}
+  admin-password: ${ADMIN_PASSWORD:}
+  reconcile-interval: ${RECONCILE_INTERVAL:PT30S}
