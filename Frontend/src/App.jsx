@@ -1,101 +1,149 @@
-import { useState } from "react";
-import { X } from "lucide-react";
+import { useCallback, useState } from "react";
 import AppLayout from "./layouts/AppLayout";
-import { stations, initialBookings } from "./data/demo";
-import Overview from "./features/Overview";
+import Account from "./features/Account";
 import Stations from "./features/Stations";
-import Reservations from "./features/Reservations";
-import ChargingActivity from "./features/Activity";
-import Management from "./features/Management";
+import Overview from "./features/Overview";
 import ReservationDialog from "./features/ReservationDialog";
+import Reservations from "./features/Reservations";
+import Management from "./features/Management";
+import { Problem, Progress } from "./components/Feedback";
+import { useSession } from "./api/useSession";
+import { useLiveUpdates } from "./api/useLiveUpdates";
 
-function App() {
+export default function App() {
   const [page, setPage] = useState("Overview");
-  const [search, setSearch] = useState("");
-  const [connector, setConnector] = useState("All connectors");
-  const [bookings, setBookings] = useState(initialBookings);
-  const [selected, setSelected] = useState(null);
   const [mobile, setMobile] = useState(false);
-  const [notice, setNotice] = useState("");
-  const filtered = stations.filter(
-    (s) =>
-      (s.name + " " + s.address).toLowerCase().includes(search.toLowerCase()) &&
-      (connector === "All connectors" ||
-        s.type.toLowerCase().includes(connector.toLowerCase())),
-  );
-  const navigate = (name) => {
-    setPage(name);
+  const [chargerId, setChargerId] = useState(null);
+  const [reservationId, setReservationId] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const { session, saveSession, loading, error, retry } = useSession();
+  const profile = session?.profile;
+  const token = session?.accessToken;
+  const admin = profile?.role === "ADMIN";
+  const driver = profile?.role === "DRIVER";
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const live = useLiveUpdates(token, refresh);
+  const activePage =
+    (page === "Station management" && !admin) ||
+    (["Reservations", "Charging activity"].includes(page) && !driver)
+      ? "Overview"
+      : page;
+
+  function navigate(next) {
+    setPage(next);
     setMobile(false);
-    setNotice("");
-  };
-  const reserve = (e) => {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    setBookings([
-      {
-        id: crypto.randomUUID(),
-        station: selected.name,
-        date: form.get("date") + " · " + form.get("time"),
-        charger: selected.type + " · " + selected.power,
-        status: "Confirmed",
-      },
-      ...bookings,
-    ]);
-    setSelected(null);
-    setNotice("Your demo reservation has been added.");
-    setPage("Reservations");
-  };
+  }
+
+  function accountChanged(next) {
+    if (!session)
+      navigate(
+        next.profile.role === "ADMIN" ? "Station management" : "Find a station",
+      );
+    saveSession(next);
+  }
+
+  function reservationCreated(reservation) {
+    setReservationId(reservation.id);
+    setChargerId(null);
+    refresh();
+    navigate("Reservations");
+  }
+
   return (
     <div className="min-h-screen lg:flex">
       <AppLayout
-        page={page}
+        page={activePage}
         navigate={navigate}
         mobile={mobile}
         setMobile={setMobile}
-        setNotice={setNotice}
+        profile={profile}
+        live={live}
       >
-        <div className="mx-auto max-w-[1450px] px-5 py-8 md:px-10 md:py-10">
-          {notice && (
-            <div className="alert mb-6 border-0 bg-[#e8f3e2] text-sm">
-              <span>{notice}</span>
-              <button onClick={() => setNotice("")} aria-label="Dismiss">
-                <X size={16} />
+        <div className="mx-auto max-w-[1450px] px-5 py-8 md:px-10">
+          <Progress loading={loading} />
+          <Problem error={error} />
+          {error && (
+            <div className="flex gap-2">
+              {error.status !== 401 && (
+                <button className="btn" onClick={retry}>
+                  Retry profile
+                </button>
+              )}
+              <button
+                className="btn"
+                onClick={() => {
+                  saveSession(null);
+                  navigate("Account");
+                }}
+              >
+                Sign in again
               </button>
             </div>
           )}
-          {page === "Overview" && (
+          {activePage === "Account" && !loading && !error && (
+            <Account
+              key={profile?.id ?? "guest"}
+              session={session}
+              onSession={accountChanged}
+              onSignOut={() => {
+                saveSession(null);
+                setReservationId(null);
+                navigate("Find a station");
+              }}
+            />
+          )}
+          {activePage === "Overview" && (
             <Overview
-              bookings={bookings}
-              stations={stations}
+              profile={profile}
+              token={token}
+              revision={revision}
               navigate={navigate}
-              setSelected={setSelected}
             />
           )}
-          {page === "Find a station" && (
+          {activePage === "Find a station" && (
             <Stations
-              search={search}
-              setSearch={setSearch}
-              connector={connector}
-              setConnector={setConnector}
-              filtered={filtered}
-              setSelected={setSelected}
+              onReserve={setChargerId}
+              canReserve={driver}
+              revision={revision}
             />
           )}
-          {page === "Reservations" && (
-            <Reservations bookings={bookings} setBookings={setBookings} />
+          {activePage === "Reservations" && (
+            <Reservations
+              key={profile.id + ":" + reservationId}
+              initialId={reservationId}
+              token={token}
+              revision={revision}
+              onChange={refresh}
+            />
           )}
-          {page === "Charging activity" && <ChargingActivity />}
-          {page === "Station management" && <Management stations={stations} />}
+          {activePage === "Charging activity" && (
+            <Reservations
+              key={"activity:" + profile.id}
+              activity
+              token={token}
+              revision={revision}
+              onChange={refresh}
+            />
+          )}
+          {activePage === "Station management" && (
+            <Management token={token} revision={revision} onChange={refresh} />
+          )}
         </div>
       </AppLayout>
-      {selected && (
+      {chargerId && (
         <ReservationDialog
-          selected={selected}
-          setSelected={setSelected}
-          reserve={reserve}
+          chargerId={chargerId}
+          token={token}
+          canReserve={driver}
+          revision={revision}
+          onClose={() => setChargerId(null)}
+          onCreated={reservationCreated}
+          onSignIn={() => {
+            setChargerId(null);
+            navigate("Account");
+          }}
         />
       )}
     </div>
   );
 }
-export default App;

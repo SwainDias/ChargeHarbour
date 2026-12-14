@@ -4,10 +4,7 @@ import {
   MapPin,
   CalendarDays,
   Activity,
-  Bell,
-  ChevronDown,
   Menu,
-  CircleHelp,
   Gauge,
 } from "lucide-react";
 
@@ -24,7 +21,8 @@ export default function AppLayout({
   navigate,
   mobile,
   setMobile,
-  setNotice,
+  profile,
+  live,
   children,
 }) {
   return (
@@ -48,36 +46,32 @@ export default function AppLayout({
           Workspace
         </div>
         <nav className="mt-3 space-y-1">
-          {nav.map(({ name, icon: Icon }) => (
-            <button
-              key={name}
-              onClick={() => navigate(name)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[13px] font-semibold transition ${page === name ? "bg-[#eaf3e7] text-[#285f45]" : "text-[#75867b] hover:bg-[#f5f8f4]"}`}
-            >
-              <Icon size={18} />
-              {name}
-            </button>
-          ))}
+          {nav
+            .filter(({ name }) => {
+              if (name === "Station management")
+                return profile?.role === "ADMIN";
+              if (name === "Reservations" || name === "Charging activity")
+                return profile?.role === "DRIVER";
+              return true;
+            })
+            .map(({ name, icon: Icon }) => (
+              <button
+                key={name}
+                aria-current={page === name ? "page" : undefined}
+                onClick={() => navigate(name)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[13px] font-semibold transition ${page === name ? "bg-[#eaf3e7] text-[#285f45]" : "text-[#75867b] hover:bg-[#f5f8f4]"}`}
+              >
+                <Icon size={18} />
+                {name}
+              </button>
+            ))}
         </nav>
-        <div className="mt-auto rounded-2xl bg-[#f1f5ed] p-4">
-          <div className="grid h-9 w-9 place-items-center rounded-full bg-white text-[#4d765c]">
-            <CircleHelp size={18} />
-          </div>
-          <p className="mt-3 text-sm font-bold">Need a hand?</p>
-          <p className="mt-1 text-xs leading-5 text-[#829187]">
-            Explore the charging experience with demo data.
-          </p>
-        </div>
-        <div className="mt-5 flex items-center gap-3 border-t border-[#eef1ed] px-1 pt-5">
-          <div className="grid h-10 w-10 place-items-center rounded-full bg-[#e5e8cf] text-sm font-bold">
-            AD
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold">Alex Driver</p>
-            <p className="text-xs text-[#98a59c]">Demo account</p>
-          </div>
-          <ChevronDown size={16} className="text-[#91a096]" />
-        </div>
+        <button
+          className="btn btn-ghost mt-auto justify-start"
+          onClick={() => navigate("Account")}
+        >
+          {profile?.displayName || "Sign in"}
+        </button>
       </aside>
       <main className="min-w-0 flex-1">
         <header className="flex h-[78px] items-center justify-between border-b border-[#e5ebe3] bg-[#f9fbf8] px-5 md:px-10">
@@ -95,22 +89,11 @@ export default function AppLayout({
             <span className="text-[#c7d0c8]">/</span>
             <span className="text-sm font-bold">{page}</span>
           </div>
-          <div className="flex items-center gap-5">
-            <span className="hidden rounded-full bg-[#e7f2e3] px-3 py-1.5 text-xs font-bold text-[#54875d] sm:block">
-              <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[#83b75e]" />
-              Demo mode
+          {profile && (
+            <span className="badge" role="status">
+              {live ? "Live updates connected" : "Live updates reconnecting"}
             </span>
-            <button
-              aria-label="Notifications"
-              onClick={() => setNotice("You’re all caught up.")}
-              className="text-[#64796b]"
-            >
-              <Bell size={19} />
-            </button>
-            <div className="h-9 w-9 rounded-full bg-[#dce7d4] grid place-items-center text-xs font-bold">
-              AD
-            </div>
-          </div>
+          )}
         </header>
         {children}
       </main>

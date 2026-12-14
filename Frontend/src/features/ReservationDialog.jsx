@@ -1,61 +1,190 @@
-import { X, PlugZap, ArrowRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { query, request } from "../api/client";
+import { useResource } from "../api/useResource";
+import { Problem, Progress } from "../components/Feedback";
 
-export default function ReservationDialog({ selected, setSelected, reserve }) {
+export default function ReservationDialog({
+  chargerId,
+  token,
+  canReserve,
+  revision,
+  onClose,
+  onCreated,
+  onSignIn,
+}) {
+  const dialog = useRef(null);
+  const [window, setWindow] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const charger = useResource("/chargers/" + chargerId, undefined, revision);
+  const slots = useResource(
+    window && query("/chargers/" + chargerId + "/slots", window),
+    undefined,
+    revision,
+  );
+  const availability = useResource(
+    selection &&
+      query("/chargers/" + chargerId + "/availability", {
+        from: selection.slot.startsAt,
+        to: selection.slot.endsAt,
+      }),
+    undefined,
+    revision,
+  );
+
+  useEffect(() => {
+    dialog.current.showModal();
+  }, []);
+
+  function findSlots(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const from = new Date(form.get("start"));
+    const to = new Date(
+      from.getTime() + Number(form.get("minutes")) * 60000 * 4,
+    );
+    setError(null);
+    setSelection(null);
+    setWindow({
+      from: from.toISOString(),
+      to: to.toISOString(),
+      minutes: form.get("minutes"),
+    });
+  }
+
+  async function reserve() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { startsAt, endsAt } = selection.slot;
+      const reservation = await request("/reservations", {
+        method: "POST",
+        token,
+        key: selection.key,
+        body: { chargerId, startsAt, endsAt },
+      });
+      onCreated(reservation);
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <div
-      className="modal modal-open"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="booking-title"
+    <dialog
+      ref={dialog}
+      className="modal"
+      aria-labelledby="slot-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
     >
-      <div className="modal-box rounded-3xl bg-white p-7">
-        <button
-          className="btn btn-sm btn-circle btn-ghost absolute right-4 top-4"
-          onClick={() => setSelected(null)}
-          aria-label="Close"
-        >
-          <X size={18} />
-        </button>
-        <span className="grid h-11 w-11 place-items-center rounded-xl bg-[#eaf3e7] text-[#4d8058]">
-          <PlugZap />
-        </span>
-        <h2 id="booking-title" className="mt-5 text-2xl font-extrabold">
-          Reserve a charger
-        </h2>
-        <p className="mt-2 text-sm text-[#8b9b8e]">
-          {selected.name} · {selected.type}
-        </p>
-        <form onSubmit={reserve} className="mt-6 space-y-4">
-          <label className="form-control block">
-            <span className="mb-2 block text-xs font-bold">Date</span>
-            <input
-              required
-              name="date"
-              type="date"
-              className="input w-full border-[#e2eae0] bg-white"
-            />
-          </label>
-          <label className="form-control block">
-            <span className="mb-2 block text-xs font-bold">Start time</span>
-            <input
-              required
-              name="time"
-              type="time"
-              className="input w-full border-[#e2eae0] bg-white"
-            />
-          </label>
-          <p className="text-xs leading-5 text-[#94a499]">
-            This is a demo reservation stored in your current browser session.
+      <div className="modal-box">
+        <div className="flex justify-between gap-4">
+          <h2 id="slot-title" className="text-xl font-bold">
+            Charging slots {charger.data?.code}
+          </h2>
+          <button className="btn btn-sm" onClick={onClose} disabled={busy}>
+            Close
+          </button>
+        </div>
+        <Progress
+          loading={charger.loading || slots.loading || availability.loading}
+        />
+        <Problem
+          error={error || charger.error || slots.error || availability.error}
+        />
+        {charger.data && (
+          <p>
+            {charger.data.connector} · {charger.data.powerKw} kW
           </p>
-          <button className="btn w-full border-0 bg-[#1c5945] text-white hover:bg-[#164635]">
-            Confirm reservation <ArrowRight size={16} />
+        )}
+        <form className="mt-4 grid gap-3" onSubmit={findSlots}>
+          <label className="grid gap-1">
+            Search from (local time)
+            <input
+              type="datetime-local"
+              step="1"
+              name="start"
+              required
+              className="input w-full"
+              disabled={busy}
+            />
+          </label>
+          <label className="grid gap-1">
+            Slot duration
+            <select
+              name="minutes"
+              className="select w-full"
+              defaultValue="30"
+              disabled={busy}
+            >
+              {[15, 30, 60, 120].map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  {minutes} minutes
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="btn" disabled={busy}>
+            Find slots
           </button>
         </form>
+        {slots.data && (
+          <div className="mt-4 grid gap-2">
+            {slots.data.slots.map((slot) => (
+              <button
+                key={slot.startsAt}
+                className="btn justify-start"
+                aria-pressed={selection?.slot.startsAt === slot.startsAt}
+                disabled={!slot.available || busy}
+                onClick={() => {
+                  setError(null);
+                  setSelection((previous) =>
+                    previous?.slot.startsAt === slot.startsAt
+                      ? previous
+                      : { slot, key: crypto.randomUUID() },
+                  );
+                }}
+              >
+                {new Date(slot.startsAt).toLocaleString()} ·{" "}
+                {slot.reason.replaceAll("_", " ")}
+              </button>
+            ))}
+          </div>
+        )}
+        {selection && availability.data && (
+          <div className="mt-4">
+            <p role="status">
+              {availability.data.available
+                ? "Slot is available"
+                : availability.data.reason.replaceAll("_", " ")}
+            </p>
+            {canReserve && (
+              <button
+                className="btn btn-primary mt-3"
+                disabled={
+                  !availability.data.available ||
+                  availability.loading ||
+                  Boolean(availability.error) ||
+                  busy
+                }
+                onClick={reserve}
+              >
+                Hold this slot
+              </button>
+            )}
+            {!token && (
+              <button className="btn mt-3" onClick={onSignIn}>
+                Sign in to reserve
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      <div
-        className="modal-backdrop bg-black/40"
-        onClick={() => setSelected(null)}
-      />
-    </div>
+    </dialog>
   );
 }

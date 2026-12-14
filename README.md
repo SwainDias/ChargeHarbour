@@ -140,14 +140,31 @@ Tests use JUnit 5 and Mockito. The integration runner starts a disposable Postgr
 
 ## Frontend
 
-The standalone Vite frontend uses React, JavaScript, Tailwind CSS, and daisyUI. It displays sample data and keeps reservation changes in browser memory.
+React loads station and charger records from the Spring API. The demo profile seeds PostgreSQL through Flyway. Create a driver account in the app, or sign in with the demo administrator above. Both roles receive authenticated WebSocket updates.
+
+From the repository root:
 
 ```bash
+./Backend/scripts/start.sh
 cd Frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Run `npm run build` to create a production bundle.
+Open the local URL printed by Vite. The dev server proxies `/api` and `/ws` to port 8080. Set `CHARGEHARBOUR_API_TARGET` before starting Vite to use a different API origin. For a production bundle, run `npm run build` and serve `Frontend/dist` behind the same origin as the REST API and WebSocket routes.
 
-Frontend source is organized by screen in `Frontend/src/features`, shared presentation in `Frontend/src/components`, application layout in `Frontend/src/layouts`, and demonstration records in `Frontend/src/data`. Run `npm run lint` from `Frontend` to check the code.
+Frontend screens live in `Frontend/src/features`, shared presentation in `Frontend/src/components`, and API and session handling in `Frontend/src/api`. Run `npm run lint` from `Frontend` to check the code.
+
+### Browser system test
+
+Run the test against a separate demo database. The browser test creates unique station and driver records and exercises both roles through the Vite proxy.
+
+```bash
+APP_PORT=18089 COMPOSE_PROJECT_NAME=chargeharbour-system ./Backend/scripts/start.sh
+cd Frontend
+npm ci
+npx playwright install chromium
+npm run test:system
+```
+
+Set `PLAYWRIGHT_CHANNEL=chrome` to use an installed Chrome browser. Playwright starts its own Vite server on port 5178.

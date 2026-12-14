@@ -1,45 +1,129 @@
-import { Search } from "lucide-react";
-import { Title, StationList } from "../components/Shared";
+import { connectors } from "./connectors";
+import { useState } from "react";
+import { query } from "../api/client";
+import { useResource } from "../api/useResource";
+import { Pagination, Problem, Progress } from "../components/Feedback";
+import { Empty, Title } from "../components/Shared";
 
-export default function Stations({
-  search,
-  setSearch,
-  connector,
-  setConnector,
-  filtered,
-  setSelected,
-}) {
+export default function Stations({ onReserve, revision, canReserve }) {
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState(null);
+  const [connector, setConnector] = useState("");
+  const [chargerPage, setChargerPage] = useState(0);
+
+  const list = useResource(
+    query("/stations", { q: search, page }),
+    undefined,
+    revision,
+  );
+  const station = useResource(
+    selected && "/stations/" + selected,
+    undefined,
+    revision,
+  );
+  const chargers = useResource(
+    selected &&
+      query("/stations/" + selected + "/chargers", {
+        connector,
+        page: chargerPage,
+      }),
+    undefined,
+    revision,
+  );
+
   return (
-    <>
-      <Title
-        title="Find a charging station"
-        sub="Explore available chargers and plan your next stop."
-      />
-      <div className="mt-7 flex flex-wrap gap-3">
-        <label className="input h-12 flex-1 min-w-[220px] border-[#e2eae0] bg-white">
-          <Search size={18} className="text-[#9baa9d]" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by station or city"
-          />
-        </label>
-        <select
-          aria-label="Connector type"
-          value={connector}
-          onChange={(e) => setConnector(e.target.value)}
-          className="select h-12 border-[#e2eae0] bg-white text-[#58705e]"
-        >
-          <option>All connectors</option>
-          <option>CCS2</option>
-          <option>Type 2</option>
-          <option>CHAdeMO</option>
-        </select>
+    <section>
+      <Title title="Find a charging station" />
+      <label className="mt-5 grid gap-1 max-w-sm">
+        Search by station or city
+        <input
+          className="input w-full"
+          value={search}
+          maxLength={100}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setPage(0);
+            setSelected(null);
+          }}
+        />
+      </label>
+      <Problem error={list.error} />
+      <Progress loading={list.loading} />
+      {list.data?.items.length === 0 && (
+        <Empty text="No stations match your search." />
+      )}
+      <div className="mt-5 grid gap-3 md:grid-cols-2">
+        {list.data?.items.map((item) => (
+          <article className="card bg-white p-5" key={item.id}>
+            <h2 className="font-bold">{item.name}</h2>
+            <p className="text-sm">
+              {item.address}, {item.city}
+            </p>
+            <button
+              className="btn btn-outline mt-3"
+              onClick={() => {
+                setSelected(item.id);
+                setConnector("");
+                setChargerPage(0);
+              }}
+            >
+              View chargers at {item.name}
+            </button>
+          </article>
+        ))}
       </div>
-      <p className="mb-4 mt-7 text-sm font-semibold text-[#809187]">
-        {filtered.length} stations found
-      </p>
-      <StationList stations={filtered} onSelect={setSelected} />
-    </>
+      <Pagination result={list.data} onPage={setPage} />
+      {selected && (
+        <section className="mt-8">
+          <Problem error={station.error || chargers.error} />
+          <Progress loading={station.loading || chargers.loading} />
+          {station.data && (
+            <h2 className="text-xl font-bold">
+              {station.data.name} · {station.data.powerLimitKw} kW site limit
+            </h2>
+          )}
+          <label className="mt-3 grid gap-1 max-w-xs">
+            Connector
+            <select
+              className="select"
+              value={connector}
+              onChange={(event) => {
+                setConnector(event.target.value);
+                setChargerPage(0);
+              }}
+            >
+              <option value="">All connectors</option>
+              {connectors.map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+          </label>
+          {chargers.data?.items.length === 0 && (
+            <Empty text="No chargers match this connector." />
+          )}
+          <div className="mt-4 grid gap-3">
+            {chargers.data?.items.map((charger) => (
+              <article className="card bg-white p-4" key={charger.id}>
+                <strong>{charger.code}</strong>
+                <p>
+                  {charger.connector} · {charger.powerKw} kW ·{" "}
+                  {charger.currency} {charger.pricePerKwh}/kWh
+                </p>
+                <p>{charger.status}</p>
+                <button
+                  className="btn btn-outline mt-2"
+                  onClick={() => onReserve(charger.id)}
+                >
+                  {canReserve ? "Check slots for " : "View slots for "}
+                  {charger.code}
+                </button>
+              </article>
+            ))}
+          </div>
+          <Pagination result={chargers.data} onPage={setChargerPage} />
+        </section>
+      )}
+    </section>
   );
 }
