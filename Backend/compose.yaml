@@ -1,3 +1,4 @@
+name: chargeharbour
 services:
   db:
     image: postgres:17

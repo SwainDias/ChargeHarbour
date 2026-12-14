@@ -36,3 +36,8 @@ build/
 .env
 .env.*
 !.env.example
+
+# Frontend build dependencies
+Frontend/node_modules/
+Frontend/dist/
+.DS_Store

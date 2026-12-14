@@ -4,20 +4,20 @@ ChargeHarbour is a Java 21 and Spring Boot 4.2 application for EV charger discov
 
 ## Run the local demo
 
-Use Docker Engine with Docker Compose v2 or newer, Bash, and OpenSSL. The start script creates a gitignored `.env` with a generated database password and JWT signing secret on first run.
+Use Docker Engine with Docker Compose v2 or newer, Bash, and OpenSSL. The start script creates a gitignored `Backend/.env` with a generated database password and JWT signing secret on first run.
 
 ```bash
-./scripts/start.sh
+./Backend/scripts/start.sh
 curl -fsS http://localhost:8080/actuator/health
 curl -fsS 'http://localhost:8080/api/v1/stations?q=Mumbai'
-./scripts/stop.sh
+./Backend/scripts/stop.sh
 ```
 
-The PostgreSQL volume persists across stops. Set `APP_PORT` in `.env` to change the published API port. The demo profile seeds three stations and seven chargers in Mumbai and Pune. An administrator account is available as `admin@example.test` with password `DemoAdmin-2026!`. Drivers create accounts through the API. The first Mumbai station, `MUM-BKC`, has a 90 kW limit and two 60 kW chargers, so simultaneous reservations on those chargers demonstrate the station power constraint.
+The PostgreSQL volume persists across stops. Set `APP_PORT` in `Backend/.env` to change the published API port. The demo profile seeds three stations and seven chargers in Mumbai and Pune. An administrator account is available as `admin@example.test` with password `DemoAdmin-2026!`. Drivers create accounts through the API. The first Mumbai station, `MUM-BKC`, has a 90 kW limit and two 60 kW chargers, so simultaneous reservations on those chargers demonstrate the station power constraint.
 
 ## Run against Supabase
 
-Create a separate, gitignored `.env.supabase` using [.env.example](.env.example). Select the **Direct connection** in the Supabase dashboard if the app host can reach it. For an IPv4-only host, select the **Session pooler** on port 5432. Use the exact hostname and database username from that panel. The username for a session pooler typically takes the form `postgres.PROJECT_REF`. Supply the database password through `DB_PASSWORD` and use a JDBC URL of the following form. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres), [Supabase Spring Boot quickstart](https://supabase.com/docs/guides/getting-started/quickstarts/spring-boot)
+Create a separate, gitignored `Backend/.env.supabase` using [.env.example](Backend/.env.example). Select the **Direct connection** in the Supabase dashboard if the app host can reach it. For an IPv4-only host, select the **Session pooler** on port 5432. Use the exact hostname and database username from that panel. The username for a session pooler typically takes the form `postgres.PROJECT_REF`. Supply the database password through `DB_PASSWORD` and use a JDBC URL of the following form. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres), [Supabase Spring Boot quickstart](https://supabase.com/docs/guides/getting-started/quickstarts/spring-boot)
 
 ```dotenv
 DB_URL=jdbc:postgresql://POOLER_HOST:5432/postgres?sslmode=require
@@ -31,10 +31,11 @@ ADMIN_PASSWORD=your-initial-admin-password
 Generate the JWT secret with `openssl rand -base64 48`. For certificate and hostname verification, use `sslmode=verify-full&sslrootcert=/path/in/container/supabase.cer` and mount the downloaded CA certificate at that path. The database user needs sufficient privileges for Flyway to create and migrate the `chargeharbour` schema. Keep the application schema private to this backend. Spaces and shell metacharacters in secrets should be quoted using Compose environment-file syntax. [Supabase TLS guide](https://supabase.com/docs/guides/platform/ssl-enforcement)
 
 ```bash
+cd Backend
 docker compose --env-file .env.supabase -p chargeharbour-supabase -f compose.supabase.yaml up -d --build --wait
 ```
 
-Set `APP_PORT` to a different port if the local demo is running. This Compose configuration uses the base migrations and bootstraps an administrator when both admin variables are supplied. Bootstrap leaves the password of an existing administrator intact. For local Java development, run `./mvnw spring-boot:run` with `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and `JWT_SECRET` exported. Use `SPRING_PROFILES_ACTIVE=demo` against a dedicated demo database. JDBC settings, pool size, JWT lifetime, allowed browser origins, and reconciliation frequency are defined in [application.yaml](src/main/resources/application.yaml).
+Set `APP_PORT` to a different port if the local demo is running. This Compose configuration uses the base migrations and bootstraps an administrator when both admin variables are supplied. Bootstrap leaves the password of an existing administrator intact. For local Java development, run `cd Backend` followed by `./mvnw spring-boot:run` with `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and `JWT_SECRET` exported. Use `SPRING_PROFILES_ACTIVE=demo` against a dedicated demo database. JDBC settings, pool size, JWT lifetime, allowed browser origins, and reconciliation frequency are defined in [application.yaml](Backend/src/main/resources/application.yaml).
 
 ## REST API
 
@@ -130,8 +131,23 @@ The station row is the write contention boundary and the application service is 
 ## Tests
 
 ```bash
+cd Backend
 ./mvnw test       # Unit tests
 ./scripts/test.sh # Unit and live PostgreSQL integration tests
 ```
 
 Tests use JUnit 5 and Mockito. The integration runner starts a disposable PostgreSQL 17 instance on an ephemeral port, runs Flyway, starts HTTP and WebSocket servers on an ephemeral port, and removes the database container on exit. Tests exercise concurrent same-charger and station-power requests, retry and payload mismatch semantics, database-level overlap enforcement, driver and admin workflows, deadline reconciliation, simulated metering, and WebSocket event authorization. A controllable clock advances lifecycle tests without waiting for real booking times. Reports are written to `target/surefire-reports` and `target/failsafe-reports`.
+
+## Frontend
+
+The standalone Vite frontend uses React, JavaScript, Tailwind CSS, and daisyUI. It displays sample data and keeps reservation changes in browser memory.
+
+```bash
+cd Frontend
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite. Run `npm run build` to create a production bundle.
+
+Frontend source is organized by screen in `Frontend/src/features`, shared presentation in `Frontend/src/components`, application layout in `Frontend/src/layouts`, and demonstration records in `Frontend/src/data`. Run `npm run lint` from `Frontend` to check the code.
