@@ -1,170 +1,126 @@
-# ChargeHarbour backend
+# ChargeHarbour
 
-ChargeHarbour is a Java 21 and Spring Boot 4.2 application for EV charger discovery, time-slot reservations, station power allocation, and simulated charging. It exposes a versioned REST API and authenticated WebSocket events. PostgreSQL stores operational data and Flyway owns the schema.
+**EV charging station reservations and capacity management**
 
-## Run the local demo
+ChargeHarbour is a full-stack application for discovering EV charging stations, checking real availability, reserving chargers, and managing station operations. It combines a Java and Spring Boot REST backend with a React frontend, PostgreSQL persistence, and authenticated WebSocket updates.
 
-Use Docker Engine with Docker Compose v2 or newer, Bash, and OpenSSL. The start script creates a gitignored `Backend/.env` with a generated database password and JWT signing secret on first run.
+The repository has clear application boundaries:
+
+| Directory | Contents |
+| --- | --- |
+| [Backend](Backend/) | Java 21, Spring Boot, Maven, PostgreSQL, Flyway, REST API, JWT security, WebSockets, and Docker Compose |
+| [Frontend](Frontend/) | Vite, React JavaScript, Tailwind CSS, and daisyUI |
+| [Backend/src/main/resources/db](Backend/src/main/resources/db/) | Versioned schema migrations and optional demonstration station seed |
+
+## Product capabilities
+
+Drivers can register, find stations, filter by connector, inspect available charging slots, create reservations, check in, and monitor or complete simulated charging sessions. They can review and cancel eligible reservations and update their account profile.
+
+Station administrators can create and update stations and chargers, change charger operating status, review reservations, and inspect station dashboards.
+
+The user interface uses the live backend API. Flyway seeds three demonstration stations and seven chargers across Mumbai and Pune. The demo administrator is `admin@example.test` with password `DemoAdmin-2026!`. Create driver accounts through the application.
+
+## Run locally
+
+Requirements include Java 21, Docker with Compose, Node.js, and npm. Start the API and PostgreSQL database from the repository root:
 
 ```bash
 ./Backend/scripts/start.sh
 curl -fsS http://localhost:8080/actuator/health
-curl -fsS 'http://localhost:8080/api/v1/stations?q=Mumbai'
-./Backend/scripts/stop.sh
 ```
 
-The PostgreSQL volume persists across stops. Set `APP_PORT` in `Backend/.env` to change the published API port. The demo profile seeds three stations and seven chargers in Mumbai and Pune. An administrator account is available as `admin@example.test` with password `DemoAdmin-2026!`. Drivers create accounts through the API. The first Mumbai station, `MUM-BKC`, has a 90 kW limit and two 60 kW chargers, so simultaneous reservations on those chargers demonstrate the station power constraint.
+Run the React application in another terminal:
 
-## Run against Supabase
-
-Create a separate, gitignored `Backend/.env.supabase` using [.env.example](Backend/.env.example). Select the **Direct connection** in the Supabase dashboard if the app host can reach it. For an IPv4-only host, select the **Session pooler** on port 5432. Use the exact hostname and database username from that panel. The username for a session pooler typically takes the form `postgres.PROJECT_REF`. Supply the database password through `DB_PASSWORD` and use a JDBC URL of the following form. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres), [Supabase Spring Boot quickstart](https://supabase.com/docs/guides/getting-started/quickstarts/spring-boot)
-
-```dotenv
-DB_URL=jdbc:postgresql://POOLER_HOST:5432/postgres?sslmode=require
-DB_USERNAME=postgres.PROJECT_REF
-DB_PASSWORD=your-database-password
-JWT_SECRET=your-random-base64-secret
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=your-initial-admin-password
+```bash
+cd Frontend
+npm ci
+npm run dev
 ```
 
-Generate the JWT secret with `openssl rand -base64 48`. For certificate and hostname verification, use `sslmode=verify-full&sslrootcert=/path/in/container/supabase.cer` and mount the downloaded CA certificate at that path. The database user needs sufficient privileges for Flyway to create and migrate the `chargeharbour` schema. Keep the application schema private to this backend. Spaces and shell metacharacters in secrets should be quoted using Compose environment-file syntax. [Supabase TLS guide](https://supabase.com/docs/guides/platform/ssl-enforcement)
+Open the Vite URL printed in the terminal, usually [http://localhost:5173](http://localhost:5173). Vite forwards REST and WebSocket requests to the local API. Set `CHARGEHARBOUR_API_TARGET` if the backend runs on another host or port.
+
+The first backend start creates `Backend/.env` with random local database and JWT secrets. The local Compose database persists in a named volume. Stop the services with `./Backend/scripts/stop.sh`.
+
+For a production frontend bundle, run `npm run build` from `Frontend`. Serve `Frontend/dist` behind the same origin as the API and its `/ws` WebSocket endpoint.
+
+### Connect to Supabase
+
+The backend supports Supabase PostgreSQL through a JDBC connection. For an IPv4-only host, configure the Supabase session pooler. Copy [Backend/.env.example](Backend/.env.example) to the ignored `Backend/.env.supabase`, set the database credentials and a random Base64 JWT secret, then run:
 
 ```bash
 cd Backend
 docker compose --env-file .env.supabase -p chargeharbour-supabase -f compose.supabase.yaml up -d --build --wait
 ```
 
-Set `APP_PORT` to a different port if the local demo is running. This Compose configuration uses the base migrations and bootstraps an administrator when both admin variables are supplied. Bootstrap leaves the password of an existing administrator intact. For local Java development, run `cd Backend` followed by `./mvnw spring-boot:run` with `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and `JWT_SECRET` exported. Use `SPRING_PROFILES_ACTIVE=demo` against a dedicated demo database. JDBC settings, pool size, JWT lifetime, allowed browser origins, and reconciliation frequency are defined in [application.yaml](Backend/src/main/resources/application.yaml).
+The configured database role must have permission to create and migrate the private `chargeharbour` schema. The Supabase Compose file applies the base database migrations and optionally creates an administrator when both admin variables are configured.
 
-## REST API
+## Engineering highlights
 
-Requests and responses are JSON. Provide `Authorization: Bearer <accessToken>` for protected routes. Registration always assigns the driver role. Drivers can manage their own reservations and sessions. Administrators can act on reservations across stations, and can manage stations and chargers. Public catalog routes support discovery without an account.
+### Transactional reservation and capacity allocation
 
-Paths below start with `/api/v1`.
+Each reservation occupies a half-open time interval, `[start, end)`, so adjacent sessions can share a charger. Reservation creation locks the driver row while checking the idempotency key, then locks the station row while evaluating capacity and inserting the booking. Capacity checks account for peak overlapping kW across the full reservation window. Operations that alter station or charger capacity follow the same station lock.
 
-| Method and path | Access | Behavior |
-| --- | --- | --- |
-| `POST /auth/register` | Public | Registers with `email`, `displayName`, and `password`. Returns a JWT and profile with `201`. |
-| `POST /auth/login` | Public | Accepts `email` and `password`. Returns a JWT and profile. |
-| `GET /auth/me`, `PATCH /auth/me` | Account | Retrieves the profile or updates `displayName`. |
-| `GET /stations`, `GET /stations/{id}` | Public | Lists active stations, optionally filtering by `q`, or fetches a known station. |
-| `GET /stations/{id}/chargers`, `GET /chargers/{id}` | Public | Lists chargers, optionally filtering by `connector`, or fetches a charger. |
-| `GET /chargers/{id}/availability?from=…&to=…` | Public | Evaluates one time window, including station power headroom. |
-| `GET /chargers/{id}/slots?from=…&to=…&minutes=30` | Public | Evaluates consecutive fixed-length slots within a window of up to 24 hours. |
-| `POST /reservations` | Driver | Holds a charger. Requires an `Idempotency-Key` header and `chargerId`, `startsAt`, and `endsAt`. |
-| `GET /reservations` | Account | Lists the signed-in account's reservations. |
-| `GET /reservations/{id}` | Owner, admin | Retrieves the reservation and next deadline. |
-| `POST /reservations/{id}/confirm`, `/check-in`, `/cancel` | Owner, admin | Transitions the reservation. |
-| `POST /reservations/{id}/session/start`, `/session/complete` | Owner, admin | Starts or finishes simulated charging. |
-| `GET /reservations/{id}/session` | Owner, admin | Returns the current session or its final metering totals. |
-| `GET /admin/stations`, `POST /admin/stations` | Admin | Lists all stations, including inactive ones, or creates a station. |
-| `PUT /admin/stations/{id}` | Admin | Updates station metadata, power limit, or active flag. |
-| `POST /admin/stations/{id}/chargers` | Admin | Adds a charger to the station. |
-| `PUT /admin/chargers/{id}`, `PATCH /admin/chargers/{id}/status` | Admin | Updates charger settings or changes its operational status. |
-| `GET /admin/stations/{id}/reservations` | Admin | Lists station reservations, optionally filtering by `status`. |
-| `GET /admin/stations/{id}/dashboard` | Admin | Returns charger counts, reservation totals by status, and session and metering totals. |
+PostgreSQL independently rejects overlapping active reservations on one charger with a GiST exclusion constraint. A unique driver and idempotency key constraint handles client retries, and a partial unique index restricts each charger to one active session. These database rules protect key invariants even if requests race across API instances.
 
-Lists support zero-based `page` and `size` up to 100. Responses expose `items`, `page`, `size`, `totalItems`, and `totalPages`. Errors use `application/problem+json` with a machine-readable `code`. Use `400` for invalid input, `401` for authentication failure, `403` for role restrictions, `404` for missing or inaccessible resources, and `409` for business conflicts. Availability replies give an `available` boolean and a `reason`, including `CHARGER_RESERVED` and `STATION_CAPACITY_EXCEEDED`. Availability is a point-in-time read. Creating a reservation rechecks it within a write transaction.
+### Reservation and charging lifecycle
 
-### Create and confirm a reservation
+Reservations progress through pending, confirmed, checked-in, charging, and completed states, with cancellation and expiration paths. A scheduled reconciliation job expires missed holds and closes sessions at their reserved end. Simulated energy and estimated INR cost are derived from charging duration and the reservation’s recorded power and tariff.
 
-This example uses `jq` and a charger ID from discovery to reserve a 30-minute window starting in 30 minutes. Registration passwords must have at least 12 characters and at most 72 UTF-8 bytes.
+### Security and realtime updates
 
-```bash
-BASE=http://localhost:8080/api/v1
-CHARGER_ID=1
-TOKEN=$(curl -fsS -X POST "$BASE/auth/register" \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"driver@example.test","displayName":"Demo Driver","password":"DemoDriver-2026!"}' | jq -r .accessToken)
+Passwords are BCrypt-hashed. Short-lived JWTs identify drivers and administrators, and resource ownership checks control access to reservations and sessions. WebSocket clients authenticate with the same token. After a database transaction commits, subscribers receive station availability updates and authorized reservation or charging status changes.
 
-BOOKING=$(jq -n --argjson now "$(date +%s)" --argjson charger "$CHARGER_ID" \
-  '{chargerId: $charger, startsAt: ($now + 1800 | todateiso8601), endsAt: ($now + 3600 | todateiso8601)}')
-RESERVATION=$(curl -fsS -X POST "$BASE/reservations" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -H "Idempotency-Key: $(openssl rand -hex 16)" -d "$BOOKING" | jq -r .id)
+### Layered backend and maintainable frontend
 
-curl -fsS -X POST "$BASE/reservations/$RESERVATION/confirm" -H "Authorization: Bearer $TOKEN"
-```
+The backend separates controllers, validated DTOs, services, repositories, and entities. Flyway owns the schema, and Spring Data JPA validates its mappings. Errors use a consistent problem response and the API supports pagination.
 
-Use the reservation ID from the create response for subsequent requests. First creation returns `201 Created` and a `Location` header. Matching retries return `200 OK`, the reservation's current representation, and `Idempotent-Replayed: true`. Reusing the key for a different charger or window returns `409 IDEMPOTENCY_KEY_REUSED`. Keys are scoped to one driver and retained with the reservation.
+The frontend groups screens under `Frontend/src/features`, reusable UI under `Frontend/src/components`, shared layout under `Frontend/src/layouts`, and network and session logic under `Frontend/src/api`. A shared Fetch client attaches JWTs and idempotency keys and handles API problem responses. The app subscribes to WebSocket updates and refreshes affected server data.
 
-Station and charger create requests wrap settings alongside an immutable `code`. A station accepts `{"code":"PUN-DMO","settings":{"name":"Demo station","address":"Main Road","city":"Pune","powerLimitKw":120,"active":true}}`. A charger accepts `{"code":"EV-01","settings":{"connector":"CCS2","powerKw":60,"pricePerKwh":18,"status":"AVAILABLE"}}`. PUT requests accept the settings object directly. Connectors include `CCS2`, `TYPE2`, `CHADEMO`, and `NACS`. Operational statuses are `AVAILABLE`, `OFFLINE`, and `MAINTENANCE`.
+## API overview
 
-### Lifecycle and metering
+All REST endpoints use the `/api/v1` base path. Protected routes require `Authorization: Bearer <token>`. Public routes provide station and charger discovery.
 
-- Reserve a 15-minute to eight-hour window within the next 30 days. Timestamps accept up to millisecond precision and are normalized to UTC. A pending hold expires after ten minutes or at the check-in deadline, whichever comes first.
-- Confirm the hold, then check in and start charging from the reservation start until 15 minutes afterward or until the slot ends, whichever comes first. Confirmed or checked-in bookings expire if charging does not start before that deadline.
-- Cancel a pending, confirmed, or checked-in reservation to release its allocation. Once charging starts, complete the session to release the remaining window. A background job also completes active sessions at the booked end and expires unused holds. Persisted status can lag a deadline by the reconciliation interval, which defaults to 30 seconds.
-- Simulated consumption uses elapsed seconds and the booked kW. Estimated cost uses the booked rate in INR. Session reads show current estimates and completion stores final readings rounded to three decimals for kWh and two for cost.
-
-### WebSocket
-
-Connect to `ws://localhost:8080/ws` in the demo, or `wss://…/ws` behind TLS. Within ten seconds, send an authentication frame.
-
-```json
-{"type":"authenticate","token":"<accessToken>"}
-```
-
-The server returns `{"type":"authenticated","expiresAt":"…"}`. The socket closes after the JWT expires. Set `ALLOWED_ORIGINS` to a comma-separated list of trusted browser origins for a separately hosted frontend.
-
-Authenticated clients get `station.changed` and `availability.changed` messages. A change to one charger can affect availability across its station through the shared power budget. Reservation owners and administrators also receive `reservation.changed` and `session.changed` with the committed `status`. Messages include `stationId`, `occurredAt`, and relevant resource IDs. Delivery is post-commit, best effort, and local to the backend process. Clients should refresh on reconnect and fetch current availability and live metering through REST.
-
-## Architecture and persistence
-
-| Layer | Responsibility |
+| Area | Endpoints |
 | --- | --- |
-| Controllers and DTOs | HTTP routing, request validation, stable representations, and centralized problem responses |
-| Services | Authorization by resource, state transitions, transactions, power allocation, and simulated metering |
-| Repositories and entities | Spring Data JPA queries, row locking, and persistence mappings |
-| PostgreSQL and Flyway | Schema migrations, referential integrity, indexes, and hard constraints |
-| Security and WebSockets | BCrypt password hashes, JWT validation, role restrictions, and post-commit notifications |
+| Accounts | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `PATCH /auth/me` |
+| Discovery | `GET /stations`, `GET /stations/{id}/chargers`, `GET /chargers/{id}/availability`, `GET /chargers/{id}/slots` |
+| Reservations | `POST /reservations`, `GET /reservations`, `GET /reservations/{id}`, and confirm, cancel, and check-in actions |
+| Charging | Reservation session start, status, and completion endpoints |
+| Operations | Admin station and charger management, station reservations, and dashboard endpoints |
 
-`users` owns driver identity and roles. `stations` stores the site power limit. `chargers` belongs to a station and stores connector, rating, tariff, and operational status. `reservations` references the driver, station, and charger, snapshots the allocated power and tariff, and stores lifecycle timestamps. `charging_sessions` has a unique reservation reference and stores elapsed time, consumption, and cost.
+Reservation creation requires an `Idempotency-Key` and a charger ID with UTC `startsAt` and `endsAt`. Reservations last 15 minutes to eight hours and must be within the next 30 days. API errors use `application/problem+json` with a stable `code`. The full route reference, request examples, and WebSocket event format are in [Backend/README.md](Backend/README.md).
 
-Reservation creation locks the driver row before reading the idempotency key, then locks the station row before reading allocations or inserting. Other capacity-affecting transactions lock the station row. This serializes conflicting writes across API instances sharing PostgreSQL and allows writes for independent stations and drivers to proceed in parallel. A sweep over start and end times checks peak simultaneous allocated power. Station and charger edits use the same lock and reject changes that conflict with live allocations.
+## Run checks
 
-Half-open windows `[start, end)` allow adjacent bookings on the same charger. PostgreSQL enforces this independently with an exclusion constraint over the charger ID represented as a singleton bigint range and the reservation's timestamp range. Both use built-in GiST operators. A unique constraint scopes idempotency keys to drivers and a partial unique index permits one active session per charger. Station-window, driver-history, and deadline indexes support availability and reconciliation queries. [PostgreSQL range and exclusion constraints](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-CONSTRAINT)
-
-The station row is the write contention boundary and the application service is the writer responsible for enforcing the total station budget. PostgreSQL enforces charger overlap and active-session uniqueness even when a write bypasses the service. The default deployment runs one API process for WebSocket delivery. Docker Compose emits ECS-formatted logs and the Actuator health endpoint reports application and database status.
-
-## Tests
+Backend unit and PostgreSQL integration tests:
 
 ```bash
 cd Backend
-./mvnw test       # Unit tests
-./scripts/test.sh # Unit and live PostgreSQL integration tests
+./mvnw test
+./scripts/test.sh
 ```
 
-Tests use JUnit 5 and Mockito. The integration runner starts a disposable PostgreSQL 17 instance on an ephemeral port, runs Flyway, starts HTTP and WebSocket servers on an ephemeral port, and removes the database container on exit. Tests exercise concurrent same-charger and station-power requests, retry and payload mismatch semantics, database-level overlap enforcement, driver and admin workflows, deadline reconciliation, simulated metering, and WebSocket event authorization. A controllable clock advances lifecycle tests without waiting for real booking times. Reports are written to `target/surefire-reports` and `target/failsafe-reports`.
-
-## Frontend
-
-React loads station and charger records from the Spring API. The demo profile seeds PostgreSQL through Flyway. Create a driver account in the app, or sign in with the demo administrator above. Both roles receive authenticated WebSocket updates.
-
-From the repository root:
+Frontend lint and production build:
 
 ```bash
-./Backend/scripts/start.sh
 cd Frontend
-npm ci
-npm run dev
+npm run lint
+npm run build
 ```
 
-Open the local URL printed by Vite. The dev server proxies `/api` and `/ws` to port 8080. Set `CHARGEHARBOUR_API_TARGET` before starting Vite to use a different API origin. For a production bundle, run `npm run build` and serve `Frontend/dist` behind the same origin as the REST API and WebSocket routes.
-
-Frontend screens live in `Frontend/src/features`, shared presentation in `Frontend/src/components`, and API and session handling in `Frontend/src/api`. Run `npm run lint` from `Frontend` to check the code.
-
-### Browser system test
-
-Run the test against a separate demo database. The browser test creates unique station and driver records and exercises both roles through the Vite proxy.
+The browser system test exercises driver and operator journeys against an isolated demo database. Start it with a separate Compose project and API port:
 
 ```bash
 APP_PORT=18089 COMPOSE_PROJECT_NAME=chargeharbour-system ./Backend/scripts/start.sh
 cd Frontend
-npm ci
 npx playwright install chromium
 npm run test:system
 ```
 
-Set `PLAYWRIGHT_CHANNEL=chrome` to use an installed Chrome browser. Playwright starts its own Vite server on port 5178.
+The browser test creates station, charger, account, reservation, and session records. Use the demo database for these disposable test records and the normal local database for manual demonstration.
+
+## Repository documentation
+
+- [Backend API reference, persistence model, and Supabase setup](Backend/README.md)
+- [Frontend source and browser test](Frontend/)
+- [Database migrations and seed records](Backend/src/main/resources/db/)
